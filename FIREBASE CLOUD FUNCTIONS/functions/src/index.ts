@@ -47,4 +47,5 @@ export { processPaymentReminder }  from "./handlers/payment-reminder.handler";
 export { processBookingReminder }  from "./handlers/booking-reminder.handler";
 export { processDayPriorReminder } from "./handlers/day-prior-reminder.handler";
 export { createBookingAndOrder } from "./handlers/create-booking.handler";
+export { getOrderForBooking } from "./handlers/get-order-for-booking.handler";
 export { razorpayWebhook } from "./handlers/razorpay-webhook.handler";

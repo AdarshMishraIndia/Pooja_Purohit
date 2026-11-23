@@ -2,11 +2,8 @@ import { onCall, HttpsError } from "firebase-functions/v2/https";
 import * as logger from "firebase-functions/logger";
 import * as admin from "firebase-admin";
 import { REGION } from "../config/constants";
-import {
-  RAZORPAY_API_SECRETS,
-  RAZORPAY_KEY_ID,
-  getRazorpayClient,
-} from "../config/razorpay";
+import { RAZORPAY_API_SECRETS, RAZORPAY_KEY_ID } from "../config/razorpay";
+import { PaymentOrderResponse, ensureRazorpayOrder } from "../services/payment-order.service";
 
 // ---------------------------------------------------------------------------
 // Contract with the Android app
@@ -20,17 +17,6 @@ interface CreateBookingInput {
   latitude: number;
   longitude: number;
 }
-
-interface CreateBookingResponse {
-  bookingId: string;
-  orderId: string;
-  amountPaise: number;
-  currency: "INR";
-  keyId: string;
-}
-
-/** Razorpay order IDs look like "order_XXXX". Old stub IDs ("order_stub_…") must never be reused. */
-const REAL_ORDER_ID = /^order_(?!stub_)[A-Za-z0-9]+$/;
 
 /** Statuses from which the same booking ID may be (re)started. */
 const RESTARTABLE_STATUSES = ["PENDING_PAYMENT", "PAYMENT_FAILED"];
@@ -98,10 +84,13 @@ function parseInput(data: unknown): CreateBookingInput {
  *
  * Writing the booking as PENDING_PAYMENT starts the existing payment-reminder chain
  * (onBookingStatusUpdated). Only the Razorpay webhook may move it to PAYMENT_DONE.
+ *
+ * The booking stores `serviceId`: its presence marks a booking as server-priced, which
+ * getOrderForBooking requires before it will start a payment.
  */
 export const createBookingAndOrder = onCall(
   { region: REGION, secrets: RAZORPAY_API_SECRETS },
-  async (request): Promise<CreateBookingResponse> => {
+  async (request): Promise<PaymentOrderResponse> => {
     const uid = request.auth?.uid;
     if (!uid) {
       throw new HttpsError("unauthenticated", "Sign in to book.");
@@ -153,29 +142,14 @@ export const createBookingAndOrder = onCall(
       throw new HttpsError("already-exists", "A booking for this slot already exists.");
     }
 
-    // 3. Reuse a still-valid order, otherwise create one. Amount is in paise.
-    const amountPaise = price * 100;
-    let orderId: string;
-    if (
-      existing?.status === "PENDING_PAYMENT" &&
-      existing.amount === price &&
-      typeof existing.razorpayOrderId === "string" &&
-      REAL_ORDER_ID.test(existing.razorpayOrderId)
-    ) {
-      orderId = existing.razorpayOrderId;
-    } else {
-      try {
-        const order = await getRazorpayClient().orders.create({
-          amount: amountPaise,
-          currency: "INR",
-          notes: { bookingId, userId: uid, purohitId: input.purohitId },
-        });
-        orderId = order.id;
-      } catch (e) {
-        logger.error(`[CreateBooking] Razorpay order creation failed | bookingId=${bookingId}`, e);
-        throw new HttpsError("internal", "Could not start the payment. Please try again.");
-      }
-    }
+    // 3. Reuse a still-valid order, otherwise create one.
+    const { orderId, amountPaise } = await ensureRazorpayOrder({
+      bookingId,
+      userId: uid,
+      purohitId: input.purohitId,
+      amountRupees: price,
+      existing,
+    });
 
     // 4. Write the booking atomically, re-checking status to close the double-tap race.
     await db.runTransaction(async (tx) => {
@@ -191,6 +165,7 @@ export const createBookingAndOrder = onCall(
         purohitId: input.purohitId,
         purohitName: purohit.name ?? "",
         purohitPhone: purohit.phone ?? "",
+        serviceId: input.serviceId,
         serviceName: service.name ?? "",
         amount: price,
         status: "PENDING_PAYMENT",
