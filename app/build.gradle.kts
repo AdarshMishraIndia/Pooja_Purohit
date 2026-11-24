@@ -16,10 +16,10 @@ android {
         applicationId = "com.poojapurohit"
         minSdk = 24
         targetSdk = 36
-        // Last used version code = 9
-        versionCode = 10
-        // Last used version name = 4
-        versionName = "4.1"
+        // Last used version code = 10
+        versionCode = 11
+        // Last used version name = 4.1
+        versionName = "4.2"
 
         val mapsKey = project.findProperty("MAPS_API_KEY")?.toString() ?: ""
         manifestPlaceholders["MAPS_API_KEY"] = mapsKey
