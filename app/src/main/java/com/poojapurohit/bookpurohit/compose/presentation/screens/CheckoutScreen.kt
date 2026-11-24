@@ -23,7 +23,6 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -160,6 +159,33 @@ fun CheckoutScreen(
                     color = if (isDark) Color.White else Color.Black
                 )
 
+                // Prototype disclaimer
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xFFFFF3E0), RoundedCornerShape(8.dp))
+                        .padding(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("⚠️", fontSize = 20.sp)
+                    Column {
+                        Text(
+                            "Prototype Version",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                            color = Color(0xFFE65100)
+                        )
+                        Text(
+                            "This app is under active development. Payment gateway integration " +
+                                    "is not yet complete. No real transactions will be processed. " +
+                                    "Booking is for demonstration purposes only.",
+                            fontSize = 12.sp,
+                            color = Color(0xFF4E342E),
+                            lineHeight = 16.sp
+                        )
+                    }
+                }
+
                 // Service (read-only — set from Service Selection screen)
                 Column(
                     modifier = Modifier
@@ -248,24 +274,29 @@ fun CheckoutScreen(
 
                 Spacer(Modifier.weight(1f))
 
-                // Pay button
+                // Payment disabled (prototype)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
-                        .background(if (isDark) DarkBrandOrange else BrandOrange)
-                        .clickable { viewModel.showPaymentDialog() }
+                        .background(Color.Gray.copy(alpha = 0.4f))
                         .padding(vertical = 16.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (uiState.isLoading) {
-                        CircularProgressIndicator(color = Color.White, modifier = Modifier.size(24.dp))
-                    } else {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
-                            text = if (uiState.amount > 0) "Proceed to Pay ₹${"%,d".format(uiState.amount)}"
-                            else "Proceed to Pay",
+                            text = "🔒 Payment Gateway Coming Soon",
                             fontFamily = FontFamily.Serif,
-                            fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Color.White)
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp,
+                            color = Color.White
+                        )
+                        Text(
+                            text = "This feature is under development",
+                            fontFamily = FontFamily.Serif,
+                            fontSize = 12.sp,
+                            color = Color.White.copy(alpha = 0.7f)
+                        )
                     }
                 }
             }
@@ -321,29 +352,20 @@ fun CheckoutScreen(
                     initialPin = uiState.coordinates, isDark = isDark,
                     onConfirm = { latLng ->
                         viewModel.onCoordinatesSelected(latLng)
-                        focusManager.clearFocus()   // ← add
+                        focusManager.clearFocus()
                         showMapPicker = false
                     },
                     onDismiss = {
-                        focusManager.clearFocus()   // ← add
+                        focusManager.clearFocus()
                         showMapPicker = false
                     }
-                )
-            }
-
-            // Razorpay stub dialogue
-            if (uiState.isPaymentDialogVisible) {
-                RazorpayStubDialog(
-                    isDark = isDark,
-                    onDismiss = viewModel::hidePaymentDialog,
-                    onSimulateSuccess = { viewModel.processPaymentStub(purohitId, "PAYMENT_DONE") },
-                    onSimulateFailure = { viewModel.processPaymentStub(purohitId, "PENDING_PAYMENT") }
                 )
             }
         }
     }
 }
 
+// NOTE: No longer referenced from any UI path (Phase 1 hotfix). Delete in cleanup.
 @Composable
 fun RazorpayStubDialog(
     isDark: Boolean,
