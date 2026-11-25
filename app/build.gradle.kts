@@ -145,4 +145,7 @@ dependencies {
 
     implementation(libs.play.services.maps)
     implementation(libs.maps.compose)
+
+    implementation(libs.firebase.functions)
+    implementation(libs.razorpay.checkout)
 }
