@@ -4,25 +4,33 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.android.gms.maps.model.LatLng
-import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.poojapurohit.data.model.BookingDoc
 import com.poojapurohit.data.model.BookingStatus
-import com.poojapurohit.data.model.Coordinates
 import com.poojapurohit.data.model.PurohitDoc
 import com.poojapurohit.data.model.UserDoc
+import com.poojapurohit.payment.PaymentApi
+import com.poojapurohit.payment.PaymentException
+import com.poojapurohit.payment.PaymentOrder
+import com.poojapurohit.payment.PaymentResult
+import com.poojapurohit.payment.PaymentResultBus
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
-import java.util.Date
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class CheckoutUiState(
+    /** Creating the booking and the Razorpay order on the server. */
     val isLoading: Boolean = false,
-    val isPaymentDialogVisible: Boolean = false,
+    /** Payment went through; waiting for the server to mark the booking PAYMENT_DONE. */
+    val isConfirmingPayment: Boolean = false,
     val bookingComplete: Boolean = false,
     val error: String? = null,
     val selectedService: String = "POOJA (Sri Ganesh, Sri Vishwakarma, Sri Satyanarayan, Maa Saraswati)",
@@ -30,18 +38,22 @@ data class CheckoutUiState(
     val scheduledDateMillis: Long? = null,
     val completedBookingId: String? = null,
 
-    // Service price from nav arg (set by admin in portal)
+    // Display only. The amount actually charged is decided by the server.
     val amount: Long = 0L,
 
     // Map pin — mandatory before payment can proceed
     val coordinates: LatLng? = null,
 
-    // Cached eagerly so payment write needs zero extra reads
+    // Prefetched so Razorpay Checkout can be prefilled without extra reads
     val cachedUserPhone: String = "",
     val cachedUserName: String = "",
     val cachedPurohitName: String = "",
     val cachedPurohitPhone: String = "",
-    val isPrefetchComplete: Boolean = false
+    val userEmail: String = "",
+    val isPrefetchComplete: Boolean = false,
+
+    /** One-shot request for the screen to open Razorpay Checkout; cleared once launched. */
+    val checkoutRequest: PaymentOrder? = null
 )
 
 class CheckoutViewModel(
@@ -54,12 +66,24 @@ class CheckoutViewModel(
     private val _uiState = MutableStateFlow(CheckoutUiState())
     val uiState: StateFlow<CheckoutUiState> = _uiState.asStateFlow()
 
+    private val purohitId: String = savedStateHandle.get<String>("purohitId") ?: ""
+    private val serviceId: String = savedStateHandle.get<String>("serviceId") ?: ""
+
+    /** The order of the payment attempt in flight. Results that arrive without one are ignored. */
+    private var activeOrder: PaymentOrder? = null
+
     init {
-        val purohitId = savedStateHandle.get<String>("purohitId") ?: ""
         val serviceName = savedStateHandle.get<String>("serviceName") ?: ""
         val servicePrice = savedStateHandle.get<Int>("servicePrice")?.toLong() ?: 0L
-        _uiState.update { it.copy(selectedService = serviceName, amount = servicePrice) }
+        _uiState.update {
+            it.copy(
+                selectedService = serviceName,
+                amount = servicePrice,
+                userEmail = auth.currentUser?.email.orEmpty()
+            )
+        }
         if (purohitId.isNotBlank()) prefetchData(purohitId)
+        observePaymentResults()
     }
 
     private fun prefetchData(purohitId: String) {
@@ -113,98 +137,126 @@ class CheckoutViewModel(
         _uiState.update { it.copy(scheduledDateMillis = dateMillis, error = null) }
     }
 
-    fun showPaymentDialog() {
+    fun clearError() = _uiState.update { it.copy(error = null) }
+
+    // ── Payment ──────────────────────────────────────────────────────────────
+
+    /** "Pay" button: validates the form, then asks the server for a booking and a Razorpay order. */
+    fun onPayClicked() {
         val state = _uiState.value
+        if (state.isLoading || state.isConfirmingPayment) return
+
+        val scheduledDate = state.scheduledDateMillis
+        val coordinates = state.coordinates
         when {
-            state.address.isBlank() || state.scheduledDateMillis == null ->
+            state.address.isBlank() || scheduledDate == null ->
                 _uiState.update { it.copy(error = "Please fill in all details") }
-            state.coordinates == null ->
+            coordinates == null ->
                 _uiState.update { it.copy(error = "Please pin your exact location on the map") }
-            else ->
-                _uiState.update { it.copy(isPaymentDialogVisible = true, error = null) }
+            purohitId.isBlank() || serviceId.isBlank() ->
+                _uiState.update { it.copy(error = "Something went wrong. Please go back and select the service again.") }
+            scheduledDate <= System.currentTimeMillis() ->
+                _uiState.update { it.copy(error = "Please choose a future date and time") }
+            else -> createBookingAndOrder(scheduledDate, coordinates, state.address)
         }
     }
 
-    fun hidePaymentDialog() = _uiState.update { it.copy(isPaymentDialogVisible = false) }
-
-    fun clearError() = _uiState.update { it.copy(error = null) }
-
-    fun processPaymentStub(purohitId: String, status: String) {
-        val selectedDate = _uiState.value.scheduledDateMillis ?: return
-        val state = _uiState.value
-
-        if (!state.isPrefetchComplete) {
-            _uiState.update { it.copy(error = "Still loading details, please wait...") }
-            return
-        }
-
-        val userId = auth.currentUser?.uid
-        if (userId == null) {
-            _uiState.update { it.copy(error = "User not logged in.") }
-            return
-        }
-
-        val coords = state.coordinates
-        if (coords == null) {
-            _uiState.update { it.copy(error = "Location pin is required") }
-            return
-        }
-
-        // Deterministic booking ID — idempotent upsert, no duplicates
-        val dateBucket = selectedDate / 60_000
-        val bookingId  = "${userId}_${purohitId}_$dateBucket"
-
-        _uiState.update { it.copy(isLoading = true, isPaymentDialogVisible = false) }
-
+    private fun createBookingAndOrder(scheduledDate: Long, coordinates: LatLng, address: String) {
+        _uiState.update { it.copy(isLoading = true, error = null) }
         viewModelScope.launch {
             try {
-                val currentTimestamp = Timestamp.now()
-
-                val booking = BookingDoc(
-                    bookingId         = bookingId,
-                    userId            = userId,
-                    userName          = state.cachedUserName,
-                    userPhone         = state.cachedUserPhone,
-                    purohitId         = purohitId,
-                    purohitName       = state.cachedPurohitName,
-                    purohitPhone      = state.cachedPurohitPhone,
-                    serviceName       = state.selectedService,
-                    amount            = state.amount,
-                    status            = BookingStatus.fromString(status),
-                    razorpayOrderId   = "order_stub_${bookingId.takeLast(8)}",
-                    razorpayPaymentId = if (status == "PAYMENT_DONE") {
-                        "pay_stub_${bookingId.takeLast(8)}"
-                    } else {
-                        ""
-                    },
-                    scheduledDate     = Timestamp(Date(selectedDate)),
-                    address           = state.address,
-                    coordinates       = Coordinates(coords.latitude, coords.longitude),
-                    createdAt         = currentTimestamp,
-                    updatedAt         = currentTimestamp
+                val order = PaymentApi.createBookingAndOrder(
+                    purohitId = purohitId,
+                    serviceId = serviceId,
+                    scheduledDateMillis = scheduledDate,
+                    address = address.trim(),
+                    latitude = coordinates.latitude,
+                    longitude = coordinates.longitude
                 )
+                activeOrder = order
+                // isLoading stays true until the screen reports that Checkout is open.
+                _uiState.update { it.copy(checkoutRequest = order) }
+            } catch (e: PaymentException) {
+                _uiState.update { it.copy(isLoading = false, error = e.message) }
+            }
+        }
+    }
 
-                firestore.collection(BookingDoc.COLLECTION)
-                    .document(bookingId)
-                    .set(booking.toMap())
-                    .await()
+    /** The screen opened Razorpay Checkout. */
+    fun onCheckoutLaunched() =
+        _uiState.update { it.copy(isLoading = false, checkoutRequest = null) }
 
-                _uiState.update {
-                    it.copy(
-                        isLoading          = false,
-                        bookingComplete    = true,
-                        completedBookingId = bookingId
-                    )
-                }
+    /** The screen could not open Razorpay Checkout. The booking exists and stays payable. */
+    fun onCheckoutLaunchFailed() = _uiState.update {
+        it.copy(
+            isLoading = false,
+            checkoutRequest = null,
+            error = "Could not open the payment screen. You can pay from the Bookings screen."
+        )
+    }
 
-            } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(
-                        isLoading = false,
-                        error     = e.message ?: "Booking failed. Please retry."
-                    )
+    private fun observePaymentResults() {
+        viewModelScope.launch {
+            PaymentResultBus.result.collect { result ->
+                val order = activeOrder
+                if (result == null || order == null) return@collect
+                PaymentResultBus.consume(result)
+                when (result) {
+                    is PaymentResult.Success -> confirmPayment(order)
+                    is PaymentResult.Failure -> onPaymentFailed(result)
                 }
             }
         }
+    }
+
+    /**
+     * The SDK says the payment succeeded, but the booking only counts as paid once the server has
+     * verified it (Razorpay webhook). Wait for that, then open the booking either way.
+     */
+    private suspend fun confirmPayment(order: PaymentOrder) {
+        _uiState.update { it.copy(isLoading = false, isConfirmingPayment = true) }
+        val confirmed = awaitPaid(order.bookingId)
+        activeOrder = null
+        _uiState.update {
+            it.copy(
+                isConfirmingPayment = false,
+                bookingComplete = true,
+                completedBookingId = order.bookingId,
+                error = if (confirmed) null
+                else "Payment received. Confirmation is taking a little longer; your booking will update shortly."
+            )
+        }
+    }
+
+    private fun onPaymentFailed(result: PaymentResult.Failure) {
+        _uiState.update {
+            it.copy(
+                isLoading = false,
+                isConfirmingPayment = false,
+                error = if (result.cancelled) {
+                    "Payment cancelled. Your booking is held for about an hour; you can pay from the Bookings screen."
+                } else {
+                    "Payment failed. You can try again, or pay later from the Bookings screen."
+                }
+            )
+        }
+    }
+
+    /** True once the booking reaches PAYMENT_DONE, false if that takes longer than the timeout. */
+    private suspend fun awaitPaid(bookingId: String): Boolean =
+        withTimeoutOrNull(CONFIRM_TIMEOUT_MS) {
+            callbackFlow<String> {
+                val registration = firestore.collection(BookingDoc.COLLECTION)
+                    .document(bookingId)
+                    .addSnapshotListener { snapshot, _ ->
+                        snapshot?.getString(BookingDoc.Fields.STATUS)?.let { trySend(it) }
+                    }
+                awaitClose { registration.remove() }
+            }.first { it == BookingStatus.PAYMENT_DONE.name }
+            true
+        } ?: false
+
+    private companion object {
+        const val CONFIRM_TIMEOUT_MS = 45_000L
     }
 }

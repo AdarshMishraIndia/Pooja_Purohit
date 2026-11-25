@@ -7,6 +7,7 @@ import android.os.Build
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.firestoreSettings
 import com.google.firebase.firestore.persistentCacheSettings
+import com.razorpay.Checkout
 import dagger.hilt.android.HiltAndroidApp
 
 @HiltAndroidApp
@@ -31,6 +32,9 @@ class BookPurohitApplication : Application() {
         }
 
         createNotificationChannels()
+
+        // Load Razorpay Checkout resources early so the payment sheet opens quickly.
+        Checkout.preload(applicationContext)
     }
 
     /**

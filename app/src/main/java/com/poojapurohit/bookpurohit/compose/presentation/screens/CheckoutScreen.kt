@@ -2,6 +2,7 @@ package com.poojapurohit.bookpurohit.compose.presentation.screens
 
 import android.content.Intent
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -23,6 +24,7 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -63,6 +65,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.poojapurohit.booking.BookingsActivity
 import com.poojapurohit.bookpurohit.compose.CheckoutViewModel
 import com.poojapurohit.bookpurohit.compose.presentation.components.BookPurohitDecorOverlay
+import com.poojapurohit.payment.RazorpayLauncher
+import com.poojapurohit.payment.findActivity
 import com.poojapurohit.ui.theme.BrandOrange
 import com.poojapurohit.ui.theme.BrandRed
 import com.poojapurohit.ui.theme.DarkBrandOrange
@@ -108,6 +112,31 @@ fun CheckoutScreen(
 
     LaunchedEffect(uiState.error) {
         uiState.error?.let { Toast.makeText(context, it, Toast.LENGTH_SHORT).show(); viewModel.clearError() }
+    }
+
+    // Never leave while the booking is being created or the payment is being confirmed.
+    BackHandler(enabled = uiState.isLoading || uiState.isConfirmingPayment) { }
+
+    // The server has created the booking and the Razorpay order: open Checkout.
+    LaunchedEffect(uiState.checkoutRequest) {
+        val order = uiState.checkoutRequest ?: return@LaunchedEffect
+        val activity = context.findActivity()
+        if (activity == null) {
+            viewModel.onCheckoutLaunchFailed()
+            return@LaunchedEffect
+        }
+        try {
+            RazorpayLauncher.open(
+                activity = activity,
+                order = order,
+                description = uiState.selectedService,
+                email = uiState.userEmail,
+                contact = uiState.cachedUserPhone
+            )
+            viewModel.onCheckoutLaunched()
+        } catch (_: Exception) {
+            viewModel.onCheckoutLaunchFailed()
+        }
     }
 
     LaunchedEffect(uiState.bookingComplete) {
@@ -158,33 +187,6 @@ fun CheckoutScreen(
                     fontSize = 22.sp,
                     color = if (isDark) Color.White else Color.Black
                 )
-
-                // Prototype disclaimer
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(Color(0xFFFFF3E0), RoundedCornerShape(8.dp))
-                        .padding(12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text("⚠️", fontSize = 20.sp)
-                    Column {
-                        Text(
-                            "Prototype Version",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp,
-                            color = Color(0xFFE65100)
-                        )
-                        Text(
-                            "This app is under active development. Payment gateway integration " +
-                                    "is not yet complete. No real transactions will be processed. " +
-                                    "Booking is for demonstration purposes only.",
-                            fontSize = 12.sp,
-                            color = Color(0xFF4E342E),
-                            lineHeight = 16.sp
-                        )
-                    }
-                }
 
                 // Service (read-only — set from Service Selection screen)
                 Column(
@@ -274,25 +276,57 @@ fun CheckoutScreen(
 
                 Spacer(Modifier.weight(1f))
 
-                // Payment disabled (prototype)
+                val busy = uiState.isLoading || uiState.isConfirmingPayment
+                Button(
+                    onClick = viewModel::onPayClicked,
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (isDark) DarkBrandOrange else BrandOrange
+                    )
+                ) {
+                    if (busy) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(22.dp),
+                            color = Color.White,
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Text(
+                            text = if (uiState.amount > 0) "Pay ₹${uiState.amount}" else "Pay",
+                            fontFamily = FontFamily.Serif,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp,
+                            color = Color.White
+                        )
+                    }
+                }
+            }
+
+            // Shown after a successful payment while the server confirms it.
+            if (uiState.isConfirmingPayment) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color.Gray.copy(alpha = 0.4f))
-                        .padding(vertical = 16.dp),
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.6f))
+                        .clickable { },
                     contentAlignment = Alignment.Center
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        CircularProgressIndicator(color = Color.White)
                         Text(
-                            text = "🔒 Payment Gateway Coming Soon",
+                            text = "Confirming your payment…",
                             fontFamily = FontFamily.Serif,
                             fontWeight = FontWeight.Bold,
                             fontSize = 16.sp,
                             color = Color.White
                         )
                         Text(
-                            text = "This feature is under development",
+                            text = "Please keep the app open",
                             fontFamily = FontFamily.Serif,
                             fontSize = 12.sp,
                             color = Color.White.copy(alpha = 0.7f)

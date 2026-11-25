@@ -24,9 +24,13 @@ import com.poojapurohit.bookpurohit.compose.presentation.screens.LocationSelecti
 import com.poojapurohit.bookpurohit.compose.presentation.screens.PurohitSelectionScreen
 import com.poojapurohit.bookpurohit.compose.presentation.screens.ServiceSelectionScreen
 import com.poojapurohit.bookpurohit.compose.presentation.screens.SubLocationSelectionScreen
+import com.poojapurohit.payment.PaymentResult
+import com.poojapurohit.payment.PaymentResultBus
 import com.poojapurohit.ui.theme.PoojaPurohitTheme
+import com.razorpay.Checkout
+import com.razorpay.PaymentResultListener
 
-class BookPurohitActivity : ComponentActivity() {
+class BookPurohitActivity : ComponentActivity(), PaymentResultListener {
     private val viewModel: BookPurohitViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -41,6 +45,22 @@ class BookPurohitActivity : ComponentActivity() {
                 BookPurohitNavigation(viewModel = viewModel)
             }
         }
+    }
+
+    // Razorpay reports the payment outcome here. This Activity may have been recreated while
+    // Checkout was open, so these only forward to PaymentResultBus (see its documentation).
+    override fun onPaymentSuccess(razorpayPaymentId: String?) {
+        PaymentResultBus.post(PaymentResult.Success(razorpayPaymentId.orEmpty()))
+    }
+
+    override fun onPaymentError(code: Int, response: String?) {
+        PaymentResultBus.post(
+            PaymentResult.Failure(
+                code = code,
+                message = response.orEmpty(),
+                cancelled = code == Checkout.PAYMENT_CANCELED
+            )
+        )
     }
 
     @Composable
@@ -137,6 +157,7 @@ fun BookPurohitNavigation(viewModel: BookPurohitViewModel) {
                 navArgument("subLocationId") { type = NavType.StringType }
             )
         ) { backStackEntry ->
+            val serviceSlug = backStackEntry.arguments?.getString("serviceSlug") ?: return@composable
             val locationId = backStackEntry.arguments?.getString("locationId") ?: return@composable
             val subLocationId = backStackEntry.arguments?.getString("subLocationId") ?: return@composable
 
@@ -150,16 +171,17 @@ fun BookPurohitNavigation(viewModel: BookPurohitViewModel) {
                 onBookClick = { purohit ->
                     val serviceName = Uri.encode(viewModel.uiState.value.selectedServiceName)
                     val servicePrice = viewModel.uiState.value.selectedServicePrice ?: 0
-                    navController.navigate("booking/${purohit.purohitId}/$serviceName/$servicePrice")
+                    navController.navigate("booking/${purohit.purohitId}/$serviceSlug/$serviceName/$servicePrice")
                 }
             )
         }
 
-        // 5. Booking Screen (Checkout & Razorpay Stub)
+        // 5. Booking Screen (Checkout & Razorpay payment)
         composable(
-            route = "booking/{purohitId}/{serviceName}/{servicePrice}",
+            route = "booking/{purohitId}/{serviceId}/{serviceName}/{servicePrice}",
             arguments = listOf(
                 navArgument("purohitId") { type = NavType.StringType },
+                navArgument("serviceId") { type = NavType.StringType },
                 navArgument("serviceName") { type = NavType.StringType },
                 navArgument("servicePrice") { type = NavType.IntType; defaultValue = 0 }
             )
