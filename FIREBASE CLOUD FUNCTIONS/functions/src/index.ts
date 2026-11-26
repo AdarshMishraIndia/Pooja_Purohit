@@ -25,6 +25,14 @@
  *                              Fires when completionOtp field is newly written.
  *                              Notifies user only via Firestore notification entry + FCM push.
  *                              OTP appears in BookingCard, BookingDetailsScreen, Notifications.
+*   createBookingAndOrder    — Callable (HTTPS). Validates the booking request, takes the price
+ *                              and names from Firestore (never from the client), writes the
+ *                              booking as PENDING_PAYMENT and creates the Razorpay order.
+ *
+ *   razorpayWebhook          — HTTPS endpoint for Razorpay webhooks. Verifies the signature on
+ *                              the raw body; on payment.captured moves PENDING_PAYMENT →
+ *                              PAYMENT_DONE (idempotent). Anomalies go to paymentIssues/{paymentId}.
+ *
  *
  * Queue names MUST match the exported function names exactly.
  * Firebase resolves Cloud Run service URLs by these names at enqueue time.
@@ -38,3 +46,6 @@ export { onBookingStatusUpdated, onCompletionOtpWritten } from "./handlers/booki
 export { processPaymentReminder }  from "./handlers/payment-reminder.handler";
 export { processBookingReminder }  from "./handlers/booking-reminder.handler";
 export { processDayPriorReminder } from "./handlers/day-prior-reminder.handler";
+export { createBookingAndOrder } from "./handlers/create-booking.handler";
+export { getOrderForBooking } from "./handlers/get-order-for-booking.handler";
+export { razorpayWebhook } from "./handlers/razorpay-webhook.handler";

@@ -1,0 +1,154 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ───────────────────────── users/{uid} ─────────────────────────
+    match /users/{uid} {
+      allow get, list: if request.auth != null && request.auth.uid == uid;
+
+      allow create: if request.auth != null
+                    && request.auth.uid == uid
+                    && request.resource.data.userId == uid;
+
+      allow update: if request.auth != null
+                    && request.auth.uid == uid
+                    && request.resource.data.userId == resource.data.userId;
+
+      allow delete: if request.auth != null && request.auth.uid == uid;
+    }
+
+    // ───────────────────────── purohits/{uid} ─────────────────────────
+    // Public read (discovery). Self create/update by the purohit themself,
+    // locked against system-owned fields. PLUS: open write for the admin
+    // portal, since it has no request.auth at all (unauthenticated client SDK).
+    // This means ANY unauthenticated client can write here, not just your portal —
+    // there's no way to scope it tighter without giving the portal real auth.
+    match /purohits/{uid} {
+      allow get, list: if true;
+
+      allow create: if request.auth == null // admin portal path (no self-registration via portal currently, but left open for parity)
+                    || (request.auth != null
+                        && request.auth.uid == uid
+                        && request.resource.data.purohitId == uid
+                        && request.resource.data.isVerified == false
+                        && request.resource.data.rating == 0.0
+                        && request.resource.data.totalBookings == 0);
+
+      allow update: if request.auth == null // admin portal: isVerified, city, locality, etc.
+                    || (request.auth != null
+                        && request.auth.uid == uid
+                        && !request.resource.data.diff(resource.data).affectedKeys()
+                              .hasAny(['purohitId', 'isVerified', 'rating', 'totalBookings']));
+
+      allow delete: if request.auth != null && request.auth.uid == uid;
+    }
+
+    // ───────────────────────── services/{slug} ─────────────────────────
+    // Public read + public write (admin portal has no auth).
+    match /services/{slug} {
+      allow get, list: if true;
+      allow write: if true;
+    }
+
+    // ───────────────────────── bookings/{bookingId} ─────────────────────────
+    // PAYMENT INTEGRITY
+    //   * Bookings are CREATED only by the createBookingAndOrder Cloud Function.
+    //   * amount, razorpay*, userId/purohitId, names, phones, createdAt and
+    //     cancellationReason are never client-writable.
+    //   * The statuses PENDING_PAYMENT, PAYMENT_DONE, PAYMENT_FAILED, REFUNDED and
+    //     AUTO_CANCELLED are set only by Cloud Functions (the Admin SDK bypasses rules).
+    //   * Clients may perform exactly the narrow updates below and nothing else.
+    match /bookings/{bookingId} {
+
+      function isCustomer() {
+        return request.auth != null && request.auth.uid == resource.data.userId;
+      }
+
+      function isPurohit() {
+        return request.auth != null && request.auth.uid == resource.data.purohitId;
+      }
+
+      // Every field the write adds, changes or removes.
+      function touched() {
+        return request.resource.data.diff(resource.data).affectedKeys();
+      }
+
+      // ── Customer ──────────────────────────────────────────────────────────
+      function customerMayEditDetails() {
+        return touched().hasOnly(['address', 'scheduledDate', 'coordinates', 'updatedAt'])
+            && resource.data.status in ['PENDING_PAYMENT', 'PAYMENT_DONE', 'ACCEPTED'];
+      }
+
+      function customerMayCancel() {
+        return touched().hasOnly(['status', 'updatedAt'])
+            && request.resource.data.status == 'CANCELLED_BY_USER'
+            && resource.data.status in ['PENDING_PAYMENT', 'PAYMENT_DONE', 'ACCEPTED'];
+      }
+
+      // ── Purohit ───────────────────────────────────────────────────────────
+      function purohitMayAccept() {
+        return touched().hasOnly(['status', 'updatedAt', 'confirmedAt'])
+            && resource.data.status == 'PAYMENT_DONE'
+            && request.resource.data.status == 'ACCEPTED';
+      }
+
+      function purohitMayReject() {
+        return touched().hasOnly(['status', 'updatedAt', 'comments'])
+            && resource.data.status == 'PAYMENT_DONE'
+            && request.resource.data.status == 'REJECTED';
+      }
+
+      function purohitMayCancel() {
+        return touched().hasOnly(['status', 'updatedAt'])
+            && request.resource.data.status == 'CANCELLED_BY_PUROHIT'
+            && resource.data.status in ['PAYMENT_DONE', 'ACCEPTED'];
+      }
+
+      function purohitMayInitiateCompletion() {
+        return touched().hasOnly(['completionOtp', 'updatedAt'])
+            && resource.data.status == 'ACCEPTED';
+      }
+
+      function purohitMayComplete() {
+        return touched().hasOnly(['status', 'completionOtp', 'updatedAt'])
+            && resource.data.status == 'ACCEPTED'
+            && request.resource.data.status == 'COMPLETED';
+      }
+
+      allow get: if request.auth != null
+                 && (request.auth.uid == resource.data.userId
+                     || request.auth.uid == resource.data.purohitId);
+
+      allow list: if request.auth != null
+                  && (resource.data.userId == request.auth.uid
+                      || resource.data.purohitId == request.auth.uid);
+
+      allow create: if false;
+
+      allow update: if (isCustomer()
+                        && (customerMayEditDetails() || customerMayCancel()))
+                    || (isPurohit()
+                        && (purohitMayAccept()
+                            || purohitMayReject()
+                            || purohitMayCancel()
+                            || purohitMayInitiateCompletion()
+                            || purohitMayComplete()));
+
+      allow delete: if false;
+    }
+
+    // ───────────────────────── paymentIssues/{paymentId} ─────────────────────────
+    // Written only by the razorpayWebhook Cloud Function. No client access of any kind.
+    match /paymentIssues/{paymentId} {
+      allow read, write: if false;
+    }
+
+    // ─────────────── notifications/{recipientUid}/items/{notificationId} ───────────────
+    match /notifications/{recipientUid}/items/{notificationId} {
+      allow get, list, update, delete: if request.auth != null
+                                        && request.auth.uid == recipientUid;
+      allow create: if request.auth != null;
+    }
+  }
+}
