@@ -3,12 +3,18 @@ package com.poojapurohit.booking.compose
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.firebase.Timestamp
+import com.google.firebase.auth.FirebaseAuth
 import com.poojapurohit.booking.data.BookingsRepository
 import com.poojapurohit.booking.data.WrongOtpException
 import com.poojapurohit.data.model.BookingDoc
 import com.poojapurohit.data.model.BookingCategory
 import com.poojapurohit.data.model.BookingStatus
 import com.poojapurohit.data.model.category
+import com.poojapurohit.payment.PaymentApi
+import com.poojapurohit.payment.PaymentException
+import com.poojapurohit.payment.PaymentOrder
+import com.poojapurohit.payment.PaymentResult
+import com.poojapurohit.payment.PaymentResultBus
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -17,8 +23,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 
 data class BookingsUiState(
@@ -43,7 +51,24 @@ data class BookingsUiState(
      * True while [initiateCompletion] or [verifyOtpAndComplete] is in flight.
      * Used to show a loading indicator inside the OTP dialogue.
      */
-    val otpLoading        : Boolean       = false
+    val otpLoading        : Boolean       = false,
+
+    /** Fetching the Razorpay order for a "pay now" tap. */
+    val isPreparingPayment  : Boolean = false,
+
+    /** Checkout reported success; waiting for the server (webhook) to mark the booking PAYMENT_DONE. */
+    val isConfirmingPayment : Boolean = false,
+
+    /** One-shot request for the screen to open Razorpay Checkout; cleared once launched. */
+    val checkoutRequest     : CheckoutRequest? = null
+)
+
+/** Everything the screen needs to open Razorpay Checkout for an existing booking. */
+data class CheckoutRequest(
+    val order      : PaymentOrder,
+    val description: String,
+    val email      : String?,
+    val contact    : String?
 )
 
 sealed interface BookingsEffect {
@@ -65,10 +90,14 @@ class BookingsViewModel @Inject constructor(
     private val userBookings    = MutableStateFlow<List<BookingDoc>>(emptyList())
     private val purohitBookings = MutableStateFlow<List<BookingDoc>>(emptyList())
 
+    /** The order of the payment attempt in flight. Results that arrive without one are ignored. */
+    private var activeOrder: PaymentOrder? = null
+
     init {
         observeUserBookings()
         observePurohitBookings()
         observeMerged()
+        observePaymentResults()
     }
 
     private fun observeUserBookings() {
@@ -178,6 +207,101 @@ class BookingsViewModel @Inject constructor(
         updateStatus(booking, status, "Booking cancelled")
     }
 
+    // ── Payment (pay now for a PENDING_PAYMENT booking) ───────────────────────
+
+    /** "Restart Payment" tap: asks the server for a payable order, then the screen opens Checkout. */
+    fun onPayNow(booking: BookingDoc) {
+        val state = _uiState.value
+        if (state.isPreparingPayment || state.isConfirmingPayment || state.checkoutRequest != null) return
+
+        _uiState.update { it.copy(isPreparingPayment = true) }
+        viewModelScope.launch {
+            try {
+                val order = PaymentApi.getOrderForBooking(booking.bookingId)
+                activeOrder = order
+                // isPreparingPayment stays true until the screen reports that Checkout is open.
+                _uiState.update {
+                    it.copy(
+                        checkoutRequest = CheckoutRequest(
+                            order       = order,
+                            description = booking.serviceName,
+                            email       = FirebaseAuth.getInstance().currentUser?.email,
+                            contact     = booking.userPhone
+                        )
+                    )
+                }
+            } catch (e: PaymentException) {
+                _uiState.update { it.copy(isPreparingPayment = false) }
+                _effect.emit(BookingsEffect.ShowSnackbar(e.message ?: "Could not start the payment. Please try again."))
+            }
+        }
+    }
+
+    /** The screen opened Razorpay Checkout. */
+    fun onCheckoutLaunched() =
+        _uiState.update { it.copy(isPreparingPayment = false, checkoutRequest = null) }
+
+    /** The screen could not open Razorpay Checkout. The booking is unchanged and stays payable. */
+    fun onCheckoutLaunchFailed() {
+        activeOrder = null
+        _uiState.update { it.copy(isPreparingPayment = false, checkoutRequest = null) }
+        viewModelScope.launch {
+            _effect.emit(BookingsEffect.ShowSnackbar("Could not open the payment screen. Please try again."))
+        }
+    }
+
+    private fun observePaymentResults() {
+        viewModelScope.launch {
+            PaymentResultBus.result.collect { result ->
+                val order = activeOrder
+                if (result == null || order == null) return@collect
+                PaymentResultBus.consume(result)
+                when (result) {
+                    is PaymentResult.Success -> confirmPayment(order)
+                    is PaymentResult.Failure -> onPaymentFailed(result)
+                }
+            }
+        }
+    }
+
+    /**
+     * The SDK says the payment succeeded, but the booking only counts as paid once the server has
+     * verified it (Razorpay webhook). Wait for the booking list to show PAYMENT_DONE.
+     */
+    private suspend fun confirmPayment(order: PaymentOrder) {
+        _uiState.update { it.copy(isPreparingPayment = false, isConfirmingPayment = true) }
+        val confirmed = awaitPaid(order.bookingId)
+        activeOrder = null
+        _uiState.update { it.copy(isConfirmingPayment = false) }
+        _effect.emit(
+            BookingsEffect.ShowSnackbar(
+                if (confirmed) "Payment successful!"
+                else "Payment received. Confirmation is taking a little longer; your booking will update shortly."
+            )
+        )
+    }
+
+    private suspend fun onPaymentFailed(result: PaymentResult.Failure) {
+        activeOrder = null
+        _uiState.update { it.copy(isPreparingPayment = false, isConfirmingPayment = false) }
+        _effect.emit(
+            BookingsEffect.ShowSnackbar(
+                if (result.cancelled) "Payment cancelled. If money was debited, this booking will update automatically."
+                else "Payment failed. You can try again."
+            )
+        )
+    }
+
+    /** True once the user's booking list shows PAYMENT_DONE, false if that takes longer than the timeout. */
+    private suspend fun awaitPaid(bookingId: String): Boolean =
+        withTimeoutOrNull(CONFIRM_TIMEOUT_MS) {
+            userBookings.first { list ->
+                list.any { it.bookingId == bookingId && it.status == BookingStatus.PAYMENT_DONE }
+            }
+            true
+        } ?: false
+
+    // TODO(A6): delete with RazorpayStubDialog; no longer called from the UI.
     fun processPaymentStub(booking: BookingDoc, isSuccess: Boolean) {
         if (isSuccess) {
             updateStatus(booking, BookingStatus.PAYMENT_DONE, "Payment successful!")
@@ -315,5 +439,9 @@ class BookingsViewModel @Inject constructor(
     fun currentUserIsPurohitFor(booking: BookingDoc): Boolean {
         val uid = repository.currentUserId() ?: return false
         return uid == booking.purohitId
+    }
+
+    private companion object {
+        const val CONFIRM_TIMEOUT_MS = 45_000L
     }
 }

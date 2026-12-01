@@ -1,5 +1,6 @@
 package com.poojapurohit.booking.compose.presentation.screens
 
+import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
@@ -55,6 +56,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -74,7 +79,8 @@ import com.poojapurohit.booking.compose.BookingsViewModel
 import com.poojapurohit.booking.compose.components.BookingCard
 import com.poojapurohit.data.model.BookingDoc
 import com.poojapurohit.data.model.BookingStatus
-import com.poojapurohit.bookpurohit.compose.presentation.screens.RazorpayStubDialog
+import com.poojapurohit.payment.RazorpayLauncher
+import com.poojapurohit.payment.findActivity
 import com.poojapurohit.ui.theme.BrandOrange
 import com.poojapurohit.ui.theme.BrandRed
 import com.poojapurohit.ui.theme.DarkBrandOrange
@@ -185,12 +191,11 @@ fun BookingsScreen(
     // ── Dialog state ──────────────────────────────────────────────────────────
     var pendingCancel         by remember { mutableStateOf<BookingDoc?>(null) }
     var pendingReject         by remember { mutableStateOf<BookingDoc?>(null) }
-    var pendingPaymentBooking by remember { mutableStateOf<BookingDoc?>(null) }
     // ── Back: dismiss detail before popping activity ──────────────────────────
     BackHandler(enabled = selectedBookingId != null) { selectedBookingId = null }
 
     // ── Action callbacks — single definition, shared by list + detail ──────────
-    val onCompletePayment: (BookingDoc) -> Unit = { pendingPaymentBooking = it }
+    val onCompletePayment: (BookingDoc) -> Unit = { viewModel.onPayNow(it) }
     val onAccept:          (BookingDoc) -> Unit = { viewModel.acceptBooking(it) }
     val onReject:          (BookingDoc) -> Unit = { pendingReject = it }
     val onComplete:        (BookingDoc) -> Unit = { viewModel.initiateCompletion(it) }
@@ -201,14 +206,10 @@ fun BookingsScreen(
     // ── Dialogs ───────────────────────────────────────────────────────────────
     BookingDialogs(
         isDark                = isDark,
-        pendingPaymentBooking = pendingPaymentBooking,
         pendingCancel         = pendingCancel,
         pendingReject         = pendingReject,
         otpPendingBooking     = uiState.otpPendingBooking,
         otpLoading            = uiState.otpLoading,
-        onDismissPayment      = { pendingPaymentBooking = null },
-        onSimulateSuccess     = { b -> viewModel.processPaymentStub(b, true);  pendingPaymentBooking = null },
-        onSimulateFailure     = { b -> viewModel.processPaymentStub(b, false); pendingPaymentBooking = null },
         onConfirmCancel       = { b -> viewModel.cancelBooking(b);   pendingCancel = null },
         onDismissCancel       = { pendingCancel = null },
         onConfirmRejectWithRemarks = { b, r -> viewModel.rejectBookingWithRemarks(b, r); pendingReject = null },
@@ -216,6 +217,41 @@ fun BookingsScreen(
         onVerifyOtp           = { b, otp -> viewModel.verifyOtpAndComplete(b, otp) },
         onDismissOtp          = { viewModel.dismissOtpDialog() }
     )
+
+    // ── Razorpay Checkout ─────────────────────────────────────────────────────
+    val context = LocalContext.current
+
+    // The server has created the order: open Checkout.
+    LaunchedEffect(uiState.checkoutRequest) {
+        val request = uiState.checkoutRequest ?: return@LaunchedEffect
+        val activity = context.findActivity()
+        if (activity == null) {
+            Log.w("BookingsPay", "No hosting Activity found for Razorpay Checkout")
+            viewModel.onCheckoutLaunchFailed()
+            return@LaunchedEffect
+        }
+        try {
+            RazorpayLauncher.open(
+                activity    = activity,
+                order       = request.order,
+                description = request.description,
+                email       = request.email,
+                contact     = request.contact
+            )
+            viewModel.onCheckoutLaunched()
+        } catch (e: Exception) {
+            Log.e("BookingsPay", "Could not open Razorpay Checkout", e)
+            viewModel.onCheckoutLaunchFailed()
+        }
+    }
+
+    // Blocks input (and Back) while the order is fetched and while the payment is confirmed.
+    val paymentProgress = when {
+        uiState.isConfirmingPayment -> "Confirming your payment…"
+        uiState.isPreparingPayment  -> "Preparing payment…"
+        else                        -> null
+    }
+    if (paymentProgress != null) PaymentProgressDialog(paymentProgress)
 
     // ── Animated list ↔ detail ────────────────────────────────────────────────
     AnimatedContent(
@@ -268,16 +304,37 @@ fun BookingsScreen(
 // ── Dialogs ───────────────────────────────────────────────────────────────────
 
 @Composable
+private fun PaymentProgressDialog(message: String) {
+    Dialog(
+        onDismissRequest = {},
+        properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false)
+    ) {
+        Column(
+            modifier = Modifier
+                .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(16.dp))
+                .padding(horizontal = 28.dp, vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            CircularProgressIndicator()
+            Text(message, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold)
+            Text(
+                "Please keep the app open",
+                fontFamily = FontFamily.Serif,
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+            )
+        }
+    }
+}
+
+@Composable
 private fun BookingDialogs(
     isDark                    : Boolean,
-    pendingPaymentBooking     : BookingDoc?,
     pendingCancel             : BookingDoc?,
     pendingReject             : BookingDoc?,
     otpPendingBooking         : BookingDoc?,
     otpLoading                : Boolean,
-    onDismissPayment          : () -> Unit,
-    onSimulateSuccess         : (BookingDoc) -> Unit,
-    onSimulateFailure         : (BookingDoc) -> Unit,
     onConfirmCancel           : (BookingDoc) -> Unit,
     onDismissCancel           : () -> Unit,
     onConfirmRejectWithRemarks: (BookingDoc, String) -> Unit,
@@ -285,15 +342,6 @@ private fun BookingDialogs(
     onVerifyOtp               : (BookingDoc, String) -> Unit,
     onDismissOtp              : () -> Unit
 ) {
-    pendingPaymentBooking?.let { booking ->
-        RazorpayStubDialog(
-            isDark            = isDark,
-            onDismiss         = onDismissPayment,
-            onSimulateSuccess = { onSimulateSuccess(booking) },
-            onSimulateFailure = { onSimulateFailure(booking) }
-        )
-    }
-
     pendingCancel?.let { booking ->
         AlertDialog(
             onDismissRequest = onDismissCancel,
@@ -602,6 +650,13 @@ private fun BookingList(
 ) {
     val listState = rememberLazyListState()
     val items     = remember(bookings) { groupByMonth(bookings) }
+
+    // A new booking is inserted above the first visible item, which the list keeps in place, so it
+    // would sit off-screen. Bring the newest booking into view (unless a highlight is scrolling).
+    val newestBookingId = bookings.firstOrNull()?.bookingId
+    LaunchedEffect(newestBookingId) {
+        if (highlightedBookingId == null) listState.animateScrollToItem(0)
+    }
 
     LaunchedEffect(highlightedBookingId, bookings) {
         if (highlightedBookingId == null) return@LaunchedEffect

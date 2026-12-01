@@ -12,11 +12,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.view.WindowCompat
 import com.poojapurohit.booking.compose.presentation.screens.BookingsScreen
+import com.poojapurohit.payment.PaymentResult
+import com.poojapurohit.payment.PaymentResultBus
 import com.poojapurohit.ui.theme.PoojaPurohitTheme
+import com.razorpay.Checkout
+import com.razorpay.PaymentResultListener
 import dagger.hilt.android.AndroidEntryPoint
 
 @AndroidEntryPoint
-class BookingsActivity : ComponentActivity() {
+class BookingsActivity : ComponentActivity(), PaymentResultListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -29,6 +33,22 @@ class BookingsActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         renderScreen(intent)
+    }
+
+    // Razorpay reports the payment outcome here. This Activity may have been recreated while
+    // Checkout was open, so these only forward to PaymentResultBus (see its documentation).
+    override fun onPaymentSuccess(razorpayPaymentId: String?) {
+        PaymentResultBus.post(PaymentResult.Success(razorpayPaymentId.orEmpty()))
+    }
+
+    override fun onPaymentError(code: Int, response: String?) {
+        PaymentResultBus.post(
+            PaymentResult.Failure(
+                code = code,
+                message = response.orEmpty(),
+                cancelled = code == Checkout.PAYMENT_CANCELED
+            )
+        )
     }
 
     private fun renderScreen(intent: Intent?) {

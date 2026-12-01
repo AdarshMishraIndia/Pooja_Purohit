@@ -187,12 +187,19 @@ class CheckoutViewModel(
         _uiState.update { it.copy(isLoading = false, checkoutRequest = null) }
 
     /** The screen could not open Razorpay Checkout. The booking exists and stays payable. */
-    fun onCheckoutLaunchFailed() = _uiState.update {
-        it.copy(
-            isLoading = false,
-            checkoutRequest = null,
-            error = "Could not open the payment screen. You can pay from the Bookings screen."
-        )
+    fun onCheckoutLaunchFailed() {
+        val bookingId = activeOrder?.bookingId
+        activeOrder = null
+        _uiState.update {
+            it.copy(
+                isLoading = false,
+                checkoutRequest = null,
+                // The booking exists (PENDING_PAYMENT): take the user to it.
+                bookingComplete = bookingId != null,
+                completedBookingId = bookingId,
+                error = "Could not open the payment screen. Your booking is saved; you can pay from Bookings."
+            )
+        }
     }
 
     private fun observePaymentResults() {
@@ -203,7 +210,7 @@ class CheckoutViewModel(
                 PaymentResultBus.consume(result)
                 when (result) {
                     is PaymentResult.Success -> confirmPayment(order)
-                    is PaymentResult.Failure -> onPaymentFailed(result)
+                    is PaymentResult.Failure -> onPaymentFailed(result, order)
                 }
             }
         }
@@ -228,15 +235,23 @@ class CheckoutViewModel(
         }
     }
 
-    private fun onPaymentFailed(result: PaymentResult.Failure) {
+    /**
+     * The booking was created (PENDING_PAYMENT) but the payment was cancelled or failed. Leave
+     * Checkout for the booking, where it stays payable ("Restart Payment") until it auto-cancels.
+     * If the payment is captured later after all, the live Bookings list shows it.
+     */
+    private fun onPaymentFailed(result: PaymentResult.Failure, order: PaymentOrder) {
+        activeOrder = null
         _uiState.update {
             it.copy(
                 isLoading = false,
                 isConfirmingPayment = false,
+                bookingComplete = true,
+                completedBookingId = order.bookingId,
                 error = if (result.cancelled) {
-                    "Payment cancelled. Your booking is held for about an hour; you can pay from the Bookings screen."
+                    "Payment cancelled. Your booking is saved and awaiting payment."
                 } else {
-                    "Payment failed. You can try again, or pay later from the Bookings screen."
+                    "Payment failed. Your booking is saved; you can retry from Bookings."
                 }
             )
         }
@@ -245,16 +260,21 @@ class CheckoutViewModel(
     /** True once the booking reaches PAYMENT_DONE, false if that takes longer than the timeout. */
     private suspend fun awaitPaid(bookingId: String): Boolean =
         withTimeoutOrNull(CONFIRM_TIMEOUT_MS) {
-            callbackFlow<String> {
-                val registration = firestore.collection(BookingDoc.COLLECTION)
-                    .document(bookingId)
-                    .addSnapshotListener { snapshot, _ ->
-                        snapshot?.getString(BookingDoc.Fields.STATUS)?.let { trySend(it) }
-                    }
-                awaitClose { registration.remove() }
-            }.first { it == BookingStatus.PAYMENT_DONE.name }
+            awaitPaidStatus(bookingId)
             true
         } ?: false
+
+    /** Suspends until the booking document reaches PAYMENT_DONE (no timeout). */
+    private suspend fun awaitPaidStatus(bookingId: String) {
+        callbackFlow<String> {
+            val registration = firestore.collection(BookingDoc.COLLECTION)
+                .document(bookingId)
+                .addSnapshotListener { snapshot, _ ->
+                    snapshot?.getString(BookingDoc.Fields.STATUS)?.let { trySend(it) }
+                }
+            awaitClose { registration.remove() }
+        }.first { it == BookingStatus.PAYMENT_DONE.name }
+    }
 
     private companion object {
         const val CONFIRM_TIMEOUT_MS = 45_000L
