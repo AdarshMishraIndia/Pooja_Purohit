@@ -21,6 +21,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -44,6 +48,8 @@ fun DashboardTopBar(
     // behind the status bar. TopAppBar inside zeroes out its own insets
     // so it doesn't double-consume the status bar height, then we add
     // statusBarsPadding() on the Bar itself to push content below the bar.
+    // Title shrinks (down to 12 sp) until it fits on ONE line; a fixed 56 dp bar clips a wrapped title.
+    var titleSize by remember { mutableStateOf(20.sp) }
     Box(
         modifier = Modifier
             .background(
@@ -65,9 +71,12 @@ fun DashboardTopBar(
                     text = "POOJA PUROHIT (ପୂଜା ପୁରୋହିତ)",
                     fontFamily = FontFamily.Serif,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 20.sp,
+                    fontSize = titleSize,
+                    maxLines = 1,
+                    softWrap = false,
+                    onTextLayout = { if (it.didOverflowWidth && titleSize > 12.sp) titleSize *= 0.92f },
                     color = Color.White,
-                    modifier = Modifier.padding(10.dp)
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 10.dp)
                 )
             },
             navigationIcon = {
