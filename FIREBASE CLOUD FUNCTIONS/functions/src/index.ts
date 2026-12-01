@@ -15,7 +15,7 @@
  *                              Auto-cancels with reason=NO_PAYMENT on exhaustion.
  *
  *   processBookingReminder   — Cloud Tasks handler (queue: processBookingReminder)
- *                              Fires every 15 min up to 8 times (2 hours) while PAYMENT_DONE.
+ *                              Fires every 15 min up to 4 times (1 hour) while PAYMENT_DONE.
  *                              Auto-cancels with reason=NO_PUROHIT_RESPONSE on exhaustion.
  *
  *   processDayPriorReminder  — Cloud Tasks handler (queue: processDayPriorReminder)
@@ -33,6 +33,8 @@
  *                              the raw body; on payment.captured moves PENDING_PAYMENT →
  *                              PAYMENT_DONE (idempotent). Anomalies go to paymentIssues/{paymentId}.
  *
+ *   autoCompleteBookings     — Scheduled (hourly). ACCEPTED bookings still not COMPLETED 24h after
+ *                              scheduledDate are set to COMPLETED (autoCompleted=true).
  *
  * Queue names MUST match the exported function names exactly.
  * Firebase resolves Cloud Run service URLs by these names at enqueue time.
@@ -49,3 +51,4 @@ export { processDayPriorReminder } from "./handlers/day-prior-reminder.handler";
 export { createBookingAndOrder } from "./handlers/create-booking.handler";
 export { getOrderForBooking } from "./handlers/get-order-for-booking.handler";
 export { razorpayWebhook } from "./handlers/razorpay-webhook.handler";
+export { autoCompleteBookings } from "./handlers/auto-complete.handler";

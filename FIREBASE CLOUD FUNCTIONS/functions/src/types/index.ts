@@ -22,7 +22,7 @@ export type BookingStatus =
  * so the Firestore trigger can read it and build context-appropriate messages.
  *
  * NO_PAYMENT          — user did not complete payment within 1 hour
- * NO_PUROHIT_RESPONSE — purohit did not accept/reject within 2 hours
+ * NO_PUROHIT_RESPONSE — purohit did not accept/reject within 1 hour
  */
 export type CancellationReason = "NO_PAYMENT" | "NO_PUROHIT_RESPONSE";
 

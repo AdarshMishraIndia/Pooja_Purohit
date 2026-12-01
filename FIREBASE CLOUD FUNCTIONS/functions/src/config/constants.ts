@@ -39,3 +39,12 @@ export const DAY_PRIOR_OFFSET_MS = 24 * 60 * 60 * 1000; // 24 hours in ms
  * Bookings scheduled > 30 days out will not get a day-prior reminder task.
  */
 export const CLOUD_TASKS_MAX_DELAY_SECONDS = 30 * 24 * 60 * 60; // 30 days
+
+/**
+ * Auto-complete: an ACCEPTED booking the purohit never marked COMPLETED is
+ * completed automatically this long AFTER its scheduled date/time.
+ */
+export const AUTO_COMPLETE_AFTER_MS = 24 * 60 * 60 * 1000; // 24 hours
+
+/** Max bookings processed per auto-complete sweep (guards the function timeout). */
+export const AUTO_COMPLETE_BATCH_LIMIT = 200;

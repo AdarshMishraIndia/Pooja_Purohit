@@ -290,7 +290,7 @@ async function notifyStakeholder(
  *   2. Dispatch status-appropriate notifications to user and/or purohit.
  *   3. Schedule Cloud Tasks on relevant status transitions:
  *        PENDING_PAYMENT → payment reminder chain (user, 15min × 4)
- *        PAYMENT_DONE    → booking reminder chain (purohit, 15min × 8)
+ *        PAYMENT_DONE    → booking reminder chain (purohit, 15min × 4)
  *        ACCEPTED        → day-prior reminder (both, T-24h)
  */
 export const onBookingStatusUpdated = onDocumentWritten(
