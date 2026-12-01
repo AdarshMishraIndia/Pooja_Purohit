@@ -38,6 +38,7 @@ import com.airbnb.lottie.compose.rememberLottieComposition
 import com.poojapurohit.R
 import com.poojapurohit.auth.compose.AuthActivity
 import com.poojapurohit.dashboard.DashActivity
+import com.poojapurohit.ui.beta.BetaNoticeHost
 import kotlinx.coroutines.delay
 
 @SuppressLint("CustomSplashScreen")
@@ -64,29 +65,31 @@ class SplashActivity : ComponentActivity() {
             // collectAsStateWithLifecycle ensures collection stops when app is in background, saving resources
             val uiState by viewModel.splashState.collectAsStateWithLifecycle()
 
-            SplashRoute(
-                uiState = uiState,
-                onNavigate = { destination, uri, extras ->
-                    val targetClass = when (destination) {
-                        Destination.DASHBOARD -> DashActivity::class.java
-                        Destination.AUTH -> AuthActivity::class.java
-                    }
+            BetaNoticeHost {
+                SplashRoute(
+                    uiState = uiState,
+                    onNavigate = { destination, uri, extras ->
+                        val targetClass = when (destination) {
+                            Destination.DASHBOARD -> DashActivity::class.java
+                            Destination.AUTH -> AuthActivity::class.java
+                        }
 
-                    val targetIntent = Intent(this, targetClass).apply {
-                        // Forward deep links and notification payloads
-                        uri?.let { data = it }
-                        extras?.let { putExtras(it) }
+                        val targetIntent = Intent(this, targetClass).apply {
+                            // Forward deep links and notification payloads
+                            uri?.let { data = it }
+                            extras?.let { putExtras(it) }
 
-                        // Clear the activity stack so user can't press back to return to Splash
-                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+                            // Clear the activity stack so user can't press back to return to Splash
+                            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+                        }
+                        startActivity(targetIntent)
+                        finish()
+                    },
+                    onRetry = {
+                        viewModel.checkAuthStatus(deepLinkData, intentExtras)
                     }
-                    startActivity(targetIntent)
-                    finish()
-                },
-                onRetry = {
-                    viewModel.checkAuthStatus(deepLinkData, intentExtras)
-                }
-            )
+                )
+            }
         }
     }
 }

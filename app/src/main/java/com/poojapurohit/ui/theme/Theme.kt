@@ -10,6 +10,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
+import com.poojapurohit.ui.beta.BetaNoticeHost
 
 private val LightColorScheme = lightColorScheme(
     primary          = BrandOrange,
@@ -54,7 +55,9 @@ fun PoojaPurohitTheme(
 
     MaterialTheme(
         colorScheme = colorScheme,
-        typography  = PoojaPurohitTypography,
-        content     = content
-    )
+        typography  = PoojaPurohitTypography
+    ) {
+        // Beta/non-operational notice above every screen (see ui/beta/BetaNotice.kt).
+        BetaNoticeHost(content = content)
+    }
 }
