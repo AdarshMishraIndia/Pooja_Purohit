@@ -96,7 +96,28 @@
         </div>
         <button class="refresh-btn" id="refresh-btn">↻ Refresh</button>
       </div>
-      <input type="text" class="search-input" id="search-input" placeholder="Search by name or city…"/>
+      <input type="text" class="search-input" id="search-input" placeholder="Search name, phone, email, location…"/>
+    </div>
+
+    <div class="advanced-filters">
+      <select class="filter-control" id="filter-city" aria-label="City"></select>
+      <select class="filter-control" id="filter-locality" aria-label="Locality"></select>
+      <select class="filter-control" id="filter-service" aria-label="Proficiency"></select>
+      <select class="filter-control" id="filter-availability" aria-label="Availability">
+        <option value="">Any availability</option>
+        <option value="yes">Available</option>
+        <option value="no">Unavailable</option>
+      </select>
+      <input class="filter-control" id="filter-experience" type="number" min="0" step="1" placeholder="Min. experience (yrs)"/>
+      <label class="filter-date">From <input class="filter-control" id="filter-from" type="date"/></label>
+      <label class="filter-date">To <input class="filter-control" id="filter-to" type="date"/></label>
+      <select class="filter-control" id="filter-sort" aria-label="Sort">
+        <option value="newest">Newest first</option>
+        <option value="oldest">Oldest first</option>
+        <option value="name">Name A–Z</option>
+      </select>
+      <button class="refresh-btn" id="clear-filters-btn">Clear filters</button>
+      <span class="result-count" id="result-count"></span>
     </div>
 
     <div class="purohit-list" id="purohit-list">
@@ -199,6 +220,7 @@
 <script src="js/utils.js"></script>
 <script src="js/firebase.js"></script>
 <script src="js/services.js"></script>
+<script src="js/searchable-select.js"></script>
 <script src="js/purohits.js"></script>
 <script src="js/detail.js"></script>
 <script src="js/auth.js"></script>
