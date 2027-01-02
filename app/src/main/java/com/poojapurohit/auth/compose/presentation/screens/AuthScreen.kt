@@ -44,6 +44,10 @@ fun AuthScreen(
                     InitialAuthScreen(viewModel = viewModel)
                 }
 
+                is AuthUiState.ShowRoleSelection -> {
+                    RoleSelectionScreen(viewModel = viewModel)
+                }
+
                 is AuthUiState.ShowCustomerFields -> {
                     CustomerRegistrationScreen(viewModel = viewModel)
                 }

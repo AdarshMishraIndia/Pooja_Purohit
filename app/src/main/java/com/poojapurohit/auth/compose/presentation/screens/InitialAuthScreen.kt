@@ -14,7 +14,6 @@ import com.poojapurohit.R
 import com.poojapurohit.auth.compose.presentation.AuthViewModel
 import com.poojapurohit.auth.compose.presentation.components.AuthTitle
 import com.poojapurohit.auth.compose.presentation.components.GoogleSignInButton
-import com.poojapurohit.auth.compose.presentation.components.ServicePartnerPrompt
 
 @Composable
 fun InitialAuthScreen(
@@ -46,25 +45,10 @@ fun InitialAuthScreen(
                 viewModel.signInWithGoogle(
                     activity = activity,
                     credentialManager = CredentialManager.create(context),
-                    clientId = context.getString(R.string.google_client_id),
-                    isServicePartner = false
+                    clientId = context.getString(R.string.google_client_id)
                 )
             },
             modifier = Modifier.fillMaxWidth(0.7f)
-        )
-
-        Spacer(modifier = Modifier.height(25.dp))
-
-        // Service Partner Registration Prompt
-        ServicePartnerPrompt(
-            onClick = {
-                viewModel.signInWithGoogle(
-                    activity = activity,
-                    credentialManager = CredentialManager.create(context),
-                    clientId = context.getString(R.string.google_client_id),
-                    isServicePartner = true
-                )
-            }
         )
 
         // Bottom spacing - CHANGED: using weight instead of fixed spacer

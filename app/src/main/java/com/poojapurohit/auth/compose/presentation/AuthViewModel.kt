@@ -69,10 +69,9 @@ class AuthViewModel(
     fun signInWithGoogle(
         activity: Activity,
         credentialManager: CredentialManager,
-        clientId: String,
-        isServicePartner: Boolean = false
+        clientId: String
     ) {
-        isServicePartnerFlow = isServicePartner
+        isServicePartnerFlow = false
 
         // Cancel any previous in-flight auth attempt
         activeAuthJob?.cancel()
@@ -119,7 +118,7 @@ class AuthViewModel(
                 when (val result = repository.signInWithGoogle(activity, credentialManager, clientId)) {
 
                     is AuthRepository.AuthResult.Success -> {
-                        handleSignInSuccess(result.isNewUser, isServicePartner)
+                        handleSignInSuccess(result.isNewUser)
                         return@launch
                     }
 
@@ -209,14 +208,23 @@ class AuthViewModel(
 
     // ─── Sign In Success Handler ─────────────────────────────────────────────
 
-    private fun handleSignInSuccess(isNewUser: Boolean, isServicePartner: Boolean) {
-        _uiState.value = if (isNewUser) {
-            currentStep = 1
-            if (isServicePartner) AuthUiState.ShowServicePartnerStep1
-            else AuthUiState.ShowCustomerFields
-        } else {
-            AuthUiState.Success
-        }
+    private fun handleSignInSuccess(isNewUser: Boolean) {
+        _uiState.value = if (isNewUser) AuthUiState.ShowRoleSelection else AuthUiState.Success
+    }
+
+    // ─── Role Selection (new accounts only) ──────────────────────────────────
+
+    fun chooseRole(isServicePartner: Boolean) {
+        isServicePartnerFlow = isServicePartner
+        currentStep = 1
+        _uiState.value = if (isServicePartner) AuthUiState.ShowServicePartnerStep1
+        else AuthUiState.ShowCustomerFields
+    }
+
+    /** Backing out signs out, so a different Google account can be picked. */
+    fun cancelRoleSelection() {
+        FirebaseAuth.getInstance().signOut()
+        _uiState.value = AuthUiState.ShowInitialState
     }
 
     // ─── Check If Already Signed In ──────────────────────────────────────────
@@ -394,7 +402,7 @@ class AuthViewModel(
             1 -> {
                 currentStep = 0
                 isServicePartnerFlow = false
-                _uiState.value = AuthUiState.ShowInitialState
+                _uiState.value = AuthUiState.ShowRoleSelection
             }
         }
     }

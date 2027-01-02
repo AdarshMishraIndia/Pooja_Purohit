@@ -24,6 +24,8 @@ sealed class AuthUiState {
     ) : AuthUiState()
 
     object ShowInitialState : AuthUiState()
+    /** Signed in with Google but no account yet: ask user or purohit. */
+    object ShowRoleSelection : AuthUiState()
     object ShowCustomerFields : AuthUiState()
     object ShowServicePartnerStep1 : AuthUiState()
     object ShowServicePartnerStep2 : AuthUiState()
