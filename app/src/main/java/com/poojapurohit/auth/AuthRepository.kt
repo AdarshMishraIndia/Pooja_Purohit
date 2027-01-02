@@ -243,6 +243,11 @@ class AuthRepository(
 
     // ─── Phone OTP ───────────────────────────────────────────────────────────
 
+    // Resend token per phone number. Without it a repeat request within the
+    // timeout sends no new SMS and may never call back.
+    private val resendTokens =
+        mutableMapOf<String, com.google.firebase.auth.PhoneAuthProvider.ForceResendingToken>()
+
     fun sendOtp(
         phoneNumber: String,   // must be "+91XXXXXXXXXX" format
         activity: Activity,
@@ -250,7 +255,7 @@ class AuthRepository(
         onVerified: () -> Unit,
         onError: (String) -> Unit
     ) {
-        val options = com.google.firebase.auth.PhoneAuthOptions.newBuilder(auth)
+        val builder = com.google.firebase.auth.PhoneAuthOptions.newBuilder(auth)
             .setPhoneNumber(phoneNumber)
             .setTimeout(60L, java.util.concurrent.TimeUnit.SECONDS)
             .setActivity(activity)
@@ -266,11 +271,12 @@ class AuthRepository(
                     verificationId: String,
                     token: com.google.firebase.auth.PhoneAuthProvider.ForceResendingToken
                 ) {
+                    resendTokens[phoneNumber] = token
                     onCodeSent(verificationId)
                 }
             })
-            .build()
-        com.google.firebase.auth.PhoneAuthProvider.verifyPhoneNumber(options)
+        resendTokens[phoneNumber]?.let { builder.setForceResendingToken(it) }
+        com.google.firebase.auth.PhoneAuthProvider.verifyPhoneNumber(builder.build())
     }
 
     fun verifyOtp(
